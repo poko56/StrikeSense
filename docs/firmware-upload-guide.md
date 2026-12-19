@@ -49,41 +49,70 @@
 
 ---
 
-## วิธีที่ 2 — arduino-cli (Terminal) ✅ วิธีที่โปรเจกต์นี้ใช้
+## วิธีที่ 2 — arduino-cli (Terminal / Command Prompt) ✅ วิธีแนะนำ
 
 Arduino IDE 2.x มี `arduino-cli` ฝังอยู่ในตัว ไม่ต้องติดตั้งเพิ่ม:
 
+###  สำหรับ macOS:
 ```bash
-# ตั้ง alias ให้เรียกง่าย (macOS)
 CLI="/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"
 ```
 
+### ⊞ สำหรับ Windows (Command Prompt / PowerShell):
+```cmd
+set CLI="C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
+```
+*(หากติดตั้ง `arduino-cli` ไว้ใน PATH แล้ว สามารถพิมพ์ `arduino-cli` ได้โดยตรง)*
+
+---
+
 ### 2.1 ติดตั้ง core + libraries (ทำครั้งเดียว)
+
+#### macOS:
 ```bash
 "$CLI" core install esp32:esp32
 "$CLI" lib install "Async TCP" "ESP Async WebServer" "ArduinoJson" "Adafruit NeoPixel"
 ```
 
-### 2.2 หาพอร์ตอุปกรณ์
-```bash
-"$CLI" board list
-# มองหาบรรทัดที่เป็น "Serial Port (USB)" เช่น /dev/cu.usbmodem101
+#### Windows:
+```cmd
+%CLI% core install esp32:esp32
+%CLI% lib install "Async TCP" "ESP Async WebServer" "ArduinoJson" "Adafruit NeoPixel"
 ```
 
-### 2.3 Compile + Upload
-FQBN (Fully Qualified Board Name) ที่ encode board settings ข้อ 0.3 ไว้ครบ:
+---
 
+### 2.2 หาพอร์ตอุปกรณ์
+
+```bash
+# macOS / Windows
+"$CLI" board list
+```
+- **macOS**: มองหาพอร์ตที่เป็น `/dev/cu.usbmodem...` หรือ `/dev/cu.usbserial...`
+- **Windows**: มองหาพอร์ตที่เป็น `COM3`, `COM4`, `COM5` เป็นต้น
+
+---
+
+### 2.3 Compile + Upload Main Node (ESP32-S3)
+
+####  สำหรับ macOS:
 ```bash
 FQBN="esp32:esp32:esp32s3:PSRAM=opi,FlashSize=8M,PartitionScheme=default_8MB,CDCOnBoot=cdc,UploadSpeed=921600"
 PORT="/dev/cu.usbmodem101"
 
-cd firmware        # โฟลเดอร์ที่มี main-node/
-
-# compile ก่อน (จับ error ก่อนแตะอุปกรณ์)
+cd firmware
 "$CLI" compile --fqbn "$FQBN" main-node
-
-# upload ลงบอร์ด
 "$CLI" upload -p "$PORT" --fqbn "$FQBN" main-node
+```
+
+#### ⊞ สำหรับ Windows (Command Prompt):
+```cmd
+set FQBN=esp32:esp32:esp32s3:PSRAM=opi,FlashSize=8M,PartitionScheme=default_8MB,CDCOnBoot=cdc,UploadSpeed=921600
+set PORT=COM3
+
+cd firmware
+%CLI% compile --fqbn %FQBN% main-node
+%CLI% upload -p %PORT% --fqbn %FQBN% main-node
 ```
 
 สำเร็จเมื่อเห็น:
@@ -123,22 +152,45 @@ npm run build        # vite build → gen dashboard_ui.h อัตโนมั�
 
 ---
 
-## 4. Workflow: เทรน AI → อัปโมเดลเข้าเฟิร์มแวร์
+## 4. การอัปโหลดเฟิร์มแวร์ Strike Node (ESP32-C3 SuperMini)
 
+Strike Node คือโหนดเซนเซอร์ติดข้อมือ/หน้าแข้ง (ESP32-C3 + BMI160 IMU):
+
+### Board Settings (ESP32-C3):
+- **Board**: `ESP32C3 Dev Module`
+- **Flash Size**: `4MB`
+- **USB CDC On Boot**: `Disabled` (หรือ Enabled ตามชนิด SuperMini)
+- **Upload Speed**: `921600`
+
+### การ Compile & Flash ด้วย `arduino-cli`:
 ```bash
-# 1) เก็บข้อมูลจาก dashboard → ได้ไฟล์ strike_*.csv หลายไฟล์ (ใส่ใน ml_pipeline/data/)
-# 2) เทรน + export โมเดล
-cd ml_pipeline
-pip install -r requirements.txt
-python train_model.py --data "./data/*.csv"      # ได้ strike_model.h + confusion_matrix.png
-# 3) ก๊อป strike_model.h เข้า firmware แล้ว flash
-cp strike_model.h ../firmware/main-node/
-# 4) compile + upload ตามข้อ 2.3
+FQBN_C3="esp32:esp32:esp32c3"
+PORT_C3="/dev/cu.usbmodem201"
+
+cd firmware
+"$CLI" compile --fqbn "$FQBN_C3" strike-node
+"$CLI" upload -p "$PORT_C3" --fqbn "$FQBN_C3" strike-node
 ```
 
 ---
 
-## 5. Troubleshooting
+## 5. Workflow: เทรน AI → อัปโหลดโมเดลเข้าใช้งาน
+
+```bash
+# 1) เก็บข้อมูลจาก dashboard → ได้ไฟล์ strike_*.csv หลายไฟล์ใน ~/Downloads/
+# 2) เทรน + export โมเดลเป็น TensorFlow.js JSON
+./ml_pipeline/retrain.sh     # ได้ไฟล์ ml_pipeline/strike_web_model_fine.json
+```
+
+**การอัปโหลดเข้าใช้งาน (ไม่ต้อง re-flash ESP32):**
+1. เปิด Web Dashboard ที่ **`https://192.168.4.1`**
+2. ไปที่แท็บ **ระบบ** → **คลังโมเดล AI**
+3. กด **"เพิ่มไฟล์โมเดล"** → เลือกไฟล์ `strike_web_model_fine.json`
+4. โมเดลจะถูกบันทึกใน SD Card ของ Main Node (`/models/`) และนำมาใช้วิเคราะห์ท่าในเบราว์เซอร์ทันที
+
+---
+
+## 6. Troubleshooting
 
 | อาการ | สาเหตุ / วิธีแก้ |
 |---|---|
@@ -151,7 +203,10 @@ cp strike_model.h ../firmware/main-node/
 
 ---
 
-## 6. เชื่อมต่อใช้งานหลัง flash
+## 7. เชื่อมต่อใช้งานหลัง flash
 1. เชื่อม Wi-Fi: **SSID `StrikeSense` · รหัส `muaythai123`**
-2. เปิดเบราว์เซอร์ → **http://192.168.4.1**
+2. หลัง provision certificate ตาม [motion-capture-https](motion-capture-https.md)
+   ให้เปิดเบราว์เซอร์ → **https://192.168.4.1** สำหรับ Local CA หรือ
+   **`https://<hostname>`** สำหรับ Let's Encrypt (ชื่อใน `/tls/hostname.txt`)
+   — จำเป็นสำหรับ camera/WSS
 3. Data Logger อยู่แถบซ้าย ("AI TRAINING · DATA LOGGER")
