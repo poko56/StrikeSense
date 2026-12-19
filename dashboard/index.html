@@ -42,6 +42,7 @@
       <button class="icon-btn" id="btnTheme" title="สลับธีมสว่าง/มืด (T)">◐</button>
       <button class="icon-btn" id="btnHeatmap" title="สลับฮีตแมปร่างกาย (H)">▦</button>
       <button class="icon-btn" id="btnFullscreen" title="เต็มจอ (F)">⛶</button>
+      <button class="icon-btn dev-only" id="btnDevPage" title="หน้า DEV · LINK SCOPE (G)">🛠</button>
       <button class="icon-btn" id="btnHelp" title="ปุ่มลัด (?)">?</button>
       <span class="conn" id="conn"><span class="conn-dot"></span><span id="connTxt">กำลังเชื่อมต่อ…</span></span>
     </div>
@@ -626,6 +627,57 @@
             <td>StrikeSense v0.2</td>
           </tr>
         </table>
+
+        <!-- dev mode only: signal + power scope (RSSI · loss · drop-outs · battery).
+             In the SYSTEM tab it is a compact panel; "เปิดหน้า DEV" (or 🛠 in the top
+             bar, or /#dev) lifts the same block out into a full-size page. -->
+        <div class="scope-block" id="scopeBlock">
+          <div class="scope-pagehead">
+            <button class="chip ghost scope-back" id="scopeBack" type="button">← กลับแดชบอร์ด</button>
+            <div class="scope-title">
+              <span class="kicker">DEV · LINK SCOPE</span>
+              <span class="dim small">สัญญาณ · แพ็กเก็ตหาย · การหลุด · พลังงาน</span>
+            </div>
+            <span class="scope-live mono" id="scopeLive">● LIVE</span>
+          </div>
+          <div class="scope-compacthead">
+            <div class="kicker mt-4">สัญญาณ & พลังงาน · LINK SCOPE</div>
+            <div class="dim small">ความแรงสัญญาณ · แพ็กเก็ตหาย · การหลุด · แบต ของทุกโหนดบนแกนเวลาเดียวกัน — เก็บตั้งแต่เปิดหน้านี้ (สัญญาณ 30 นาที · แบต 2 ชม.)</div>
+            <button class="scope-open" id="scopeFull" type="button">⤢ เปิดหน้า DEV แบบเต็มจอ</button>
+          </div>
+          <div class="scope-bar">
+            <div class="scope-win" id="scopeWin"></div>
+            <div class="scope-nodes" id="scopeNodes"></div>
+            <span class="flex-spacer"></span>
+            <button class="chip ghost" id="scopePause" type="button">⏸ หยุดภาพ</button>
+            <button class="chip ghost" id="scopeCsv" type="button">⇩ CSV</button>
+            <button class="chip ghost" id="scopeClear" type="button">ล้าง</button>
+          </div>
+          <div class="scope-hub mono small" id="scopeHub">HUB · —</div>
+          <div class="scope-sum" id="scopeSum"></div>
+          <div class="scope-charts">
+            <div class="scope-chart sc-rssi">
+              <div class="scope-lbl">ความแรงสัญญาณ · RSSI <span class="dim">dBm · เส้น=เฉลี่ย แถบ=ต่ำสุด–สูงสุด · ชี้/แตะเพื่ออ่านค่า</span></div>
+              <canvas id="scopeRssi"></canvas>
+            </div>
+            <div class="scope-chart sc-loss">
+              <div class="scope-lbl">แพ็กเก็ตหาย · LOSS <span class="dim">% ต่อรอบ 2 วิ · <b class="bad">│</b> หลุด <b class="warn">┆</b> รีบูต</span></div>
+              <canvas id="scopeLoss"></canvas>
+            </div>
+            <div class="scope-chart sc-rate">
+              <div class="scope-lbl">อัตรารับ · RX RATE <span class="dim">แพ็กเก็ต/วินาที</span></div>
+              <canvas id="scopeRate"></canvas>
+            </div>
+            <div class="scope-chart sc-batt">
+              <div class="scope-lbl">พลังงาน · BATTERY <span class="dim">V · เส้นประ = กำลังชาร์จ</span></div>
+              <canvas id="scopeBatt"></canvas>
+            </div>
+            <div class="scope-chart sc-events">
+              <div class="scope-lbl">เหตุการณ์ · EVENTS <span class="dim">หลุด · กลับมา · รีบูต</span></div>
+              <div class="scope-events" id="scopeEvents"></div>
+            </div>
+          </div>
+        </div>
 
         <!-- dev mode only: full diagnostic console (rig + browser events) -->
         <div class="diag-block">

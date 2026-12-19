@@ -120,6 +120,9 @@ static uint32_t g_batScanMs    = 0;
 
 uint32_t lastMotionMs = 0;   // เวลาตรวจพบการเคลื่อนไหวล่าสุด (feeds idle-sleep ตอน step 1b)
 volatile bool g_intSeenHigh = false;  // fast-poll: GPIO3(INT) เคยขึ้น HIGH ในรอบล่าสุดไหม
+// false = ตอนบูตขา GPIO3 "ลอย" (สาย INT ไม่ถึง) → ถ้าหลับไปจะไม่มีอะไรปลุก โหนดดับถาวรจนถอดแบต
+// จึงไม่ยอมเข้า deep sleep เลย และแจ้ง dashboard ผ่าน NODE_FLAG_WAKE_UNWIRED
+bool g_wakeWired = true;
 
 // --- State ---
 // ใช้ Broadcast MAC (FF:FF:FF:FF:FF:FF) เพื่อแก้ปัญหา MAC ของฝั่ง AP ไม่ตรงกับ STA
@@ -194,6 +197,7 @@ uint32_t linkHealthySinceMs   = 0;
 #define NODE_FLAG_SENSOR_FAULT 0x0001
 #define NODE_FLAG_LINK_FAULT   0x0002
 #define NODE_FLAG_BATT_UNWIRED 0x0004   // อ่านแรงดันแบตไม่ได้ (ยังไม่ต่อ divider / ขาลอย)
+#define NODE_FLAG_WAKE_UNWIRED 0x0008   // สาย INT→GPIO3 ไม่ถึง = หลับแล้วปลุกไม่ได้ → ปิด deep sleep ไว้
 // bit 4-15 = แรงดันแบต หน่วย 4 mV (0–16380 mV) — ให้ dashboard โชว์เป็นโวลต์ได้
 #define NODE_BATT_MV_SHIFT     4
 volatile uint16_t g_healthFlags = 0;
@@ -219,6 +223,26 @@ uint8_t readBmi160(uint8_t reg) {
   return val;
 }
 
+// เขียนแล้วอ่านกลับ ถ้าไม่ตรงเขียนซ้ำ — บอร์ดที่บัดกรี I2C ไม่แน่นจะเขียน register "ติดบ้างไม่ติดบ้าง"
+// (เจอกับโหนด AC:27:6E:5C:33:E8: config any-motion ติดแค่บางตัว → INT ไม่ออก → หลับแล้วปลุกไม่ได้)
+// คืนจำนวนครั้งที่ใช้ · 0 = ไม่ติดเลย · mask = บิตที่ register เก็บจริง
+// true = ชิปตอบ I2C แต่ accel ไม่ยอมออกจาก suspend (PMU_CMD 0x11 ไม่มีผล · ข้อมูลเป็น 0 ทั้งหมด)
+// เจอกับโหนด AC:27:6E:5C:33:E8: ERR_REG=0 แต่ PMU_STATUS ค้าง 0x00 → อาการไฟเลี้ยงแกนเซนเซอร์ (VDD)
+// ไม่ถึง/โมดูลเสีย · แก้ด้วยซอฟต์แวร์ไม่ได้ → ติดธง sensorFault ค้างไว้ และห้ามหลับ (any-motion ใช้ accel)
+bool g_accelDead = false;
+static uint16_t g_cfgRetries = 0;   // จำนวนการเขียนซ้ำรวม (ตัวชี้วัดว่า I2C ของบอร์ดนี้แย่แค่ไหน)
+int writeBmi160Verify(uint8_t reg, uint8_t val, uint8_t mask = 0xFF) {
+  for (int t = 1; t <= 8; t++) {
+    writeBmi160(reg, val);
+    delayMicroseconds(500);                       // suspend mode ต้องเว้น ≥450µs ระหว่างการเขียน
+    if ((readBmi160(reg) & mask) == (val & mask)) { g_cfgRetries += t - 1; return t; }
+    delay(2);
+  }
+  g_cfgRetries += 8;
+  Serial.printf("[BMI160] ⚠ เขียน reg 0x%02X=0x%02X ไม่ติด (ลอง 8 ครั้ง) — สาย I2C/บัดกรีไม่แน่น?\n", reg, val);
+  return 0;
+}
+
 bool initBMI160() {
   // retry อ่าน CHIP_ID กันสัมผัส/บัสยังไม่นิ่งตอน boot
   uint8_t chipId = 0;
@@ -234,36 +258,34 @@ bool initBMI160() {
   }
   Serial.printf("IMU OK: CHIP_ID=0x%02X (%s)\n", chipId, chipId == 0xD8 ? "BMX160" : "BMI160");
 
-  // Soft reset ก่อน แล้วรอให้ชิปพร้อม (เคลียร์สถานะค้าง)
-  writeBmi160(BMI160_REG_PMU_CMD, 0xB6);
-  delay(100);
-
   // ⚠ อย่าใส่ softreset (PMU_CMD 0xB6) ตรงนี้ — ลองแล้ววัดผลจริงบนโหนดตัวที่ 4:
   //   ไม่มี softreset = พลาดครั้งเดียวตอนบูตแรกแล้วทำงานปกติยาว
   //   มี  softreset   = อ่านเซนเซอร์ไม่ได้ "ทุกครั้ง" จนวนรีบูต
   // แม้จะเป็นท่ามาตรฐานตาม datasheet แต่กับบอร์ดชุดนี้ทำให้แย่ลงชัดเจน
 
-  // Power up Accel and Gyro (Normal mode)
-  writeBmi160(BMI160_REG_PMU_CMD, 0x11); // Accel normal
-  delay(10);
-  writeBmi160(BMI160_REG_PMU_CMD, 0x15); // Gyro normal
-  delay(80);                             // gyro start-up ใช้เวลาถึง ~80 ms (เดิมรอ 50 ms สั้นไป)
+  // Power up Accel and Gyro (Normal mode) — ส่งซ้ำจนกว่า PMU_STATUS จะยืนยันว่าเข้า normal จริง
+  // (PMU_STATUS 0x03: acc=bit5:4, gyr=bit3:2 · 01 = normal)
+  uint8_t pmu = 0;
+  bool accOk = false, gyrOk = false;
+  for (int t = 0; t < 5 && !(accOk && gyrOk); t++) {
+    if (!accOk) { writeBmi160(BMI160_REG_PMU_CMD, 0x11); delay(10); }  // Accel normal
+    if (!gyrOk) { writeBmi160(BMI160_REG_PMU_CMD, 0x15); delay(80); }  // Gyro normal (start-up ~80 ms)
+    pmu = readBmi160(0x03);
+    accOk = ((pmu >> 4) & 0x03) == 0x01;
+    gyrOk = ((pmu >> 2) & 0x03) == 0x01;
+  }
 
-  // Config Accel: 800Hz ODR, Normal (0x0B)
-  writeBmi160(BMI160_REG_ACC_CONF, 0x2B);
-  // Config Gyro: 800Hz ODR, Normal (0x0B)
-  writeBmi160(BMI160_REG_GYR_CONF, 0x2B);
+  writeBmi160Verify(BMI160_REG_ACC_CONF, 0x2B);   // Accel 800Hz ODR, normal
+  writeBmi160Verify(BMI160_REG_GYR_CONF, 0x2B);   // Gyro 800Hz ODR, normal
+  writeBmi160Verify(BMI160_REG_ACC_RANG, 0x0C);   // ±16g
+  writeBmi160Verify(BMI160_REG_GYR_RANG, 0x00);   // ±2000 dps
 
-  // Range Accel: ±16g (0x0C)
-  writeBmi160(BMI160_REG_ACC_RANG, 0x0C);
-  // Range Gyro: ±2000 dps (0x00)
-  writeBmi160(BMI160_REG_GYR_RANG, 0x00);
-
-  // ยืนยันว่าทั้ง accel และ gyro เข้าโหมด normal จริง (PMU_STATUS 0x03: acc=bit5:4, gyr=bit3:2)
+  g_accelDead = !accOk;
+  if (g_accelDead) {
+    g_healthFlags |= NODE_FLAG_SENSOR_FAULT;
+    Serial.println("[BMI160] ❌ accel ไม่ยอมเปิด (ค้าง suspend) — ข้อมูลจะเป็น 0 · เช็คไฟเลี้ยง VCC/GND ของโมดูลเซนเซอร์ หรือเปลี่ยนโมดูล");
+  }
   // แค่เตือน ไม่ return false — ปล่อยให้ watchdog จัดการ ดีกว่าตกไปโหมด mock เงียบๆ
-  const uint8_t pmu = readBmi160(0x03);
-  const bool accOk = ((pmu >> 4) & 0x03) == 0x01;
-  const bool gyrOk = ((pmu >> 2) & 0x03) == 0x01;
   if (!accOk || !gyrOk) {
     Serial.printf("[BMI160] เตือน: PMU_STATUS=0x%02X (acc=%d gyr=%d) ยังไม่เข้าโหมด normal\n",
                   pmu, (int)accOk, (int)gyrOk);
@@ -273,17 +295,19 @@ bool initBMI160() {
 
 // ── ตั้งค่า BMX160 any-motion interrupt ──
 // เรียกหลัง initBMI160 (ตอน timer 400Hz ยังไม่เริ่ม = ไม่มีใครแย่ง I2C)
-void configureAnyMotion() {
-  writeBmi160(BMX_REG_INT_MOTION1, MOTION_THRESH);       // threshold
-  writeBmi160(BMX_REG_INT_MOTION0, MOTION_DUR & 0x03);   // duration
-  writeBmi160(BMX_REG_INT_EN0,     0x07);                // เปิด anymotion x/y/z
+// คืน true เมื่อทุก register ที่จำเป็นต่อการปลุกเขียนติดจริง
+bool configureAnyMotion() {
+  bool ok = true;
+  ok &= writeBmi160Verify(BMX_REG_INT_MOTION1, MOTION_THRESH) > 0;           // threshold
+  ok &= writeBmi160Verify(BMX_REG_INT_MOTION0, MOTION_DUR & 0x03, 0x03) > 0; // duration
+  ok &= writeBmi160Verify(BMX_REG_INT_EN0,     0x07, 0x07) > 0;              // เปิด anymotion x/y/z
   // map anymotion → ทั้ง INT1 และ INT2 (กันโมดูลสลับ label INT1/INT2)
-  writeBmi160(BMX_REG_INT_MAP0,    0x04);                // INT1
-  writeBmi160(BMX_REG_INT_MAP2,    0x04);                // INT2
+  ok &= writeBmi160Verify(BMX_REG_INT_MAP0,    0x04, 0x04) > 0;              // INT1
+  ok &= writeBmi160Verify(BMX_REG_INT_MAP2,    0x04, 0x04) > 0;              // INT2
   // เปิด output ทั้ง INT1(0x0A) + INT2(0xA0) · push-pull active-high
-  writeBmi160(BMX_REG_INT_OUT_CTRL, 0xAA);
+  ok &= writeBmi160Verify(BMX_REG_INT_OUT_CTRL, 0xAA) > 0;
   // latch ชั่วคราว ~1.28s (0x0D) เพื่อให้ INT_STATUS/pin ค้างพอให้ loop (poll ทุก 1s) อ่านทัน
-  writeBmi160(BMX_REG_INT_LATCH,   0x0D);
+  ok &= writeBmi160Verify(BMX_REG_INT_LATCH,   0x0D, 0x0F) > 0;
   // readback ยืนยัน config ติดจริง (ควรได้ OUT_CTRL=0xAA MAP0=0x04 MAP2=0x04)
   uint8_t oc = readBmi160(BMX_REG_INT_OUT_CTRL);
   uint8_t m0 = readBmi160(BMX_REG_INT_MAP0);
@@ -293,6 +317,9 @@ void configureAnyMotion() {
   uint8_t pmu = readBmi160(0x03);  // PMU_STATUS: accel/gyro โหมด
   Serial.printf("[MOTION] readback EN0=0x%02X(ควร07) THR=0x%02X(ควร08) OUT_CTRL=0x%02X MAP0=0x%02X MAP2=0x%02X PMU=0x%02X\n",
                 en, t1, oc, m0, m2, pmu);
+  Serial.printf("[BMI160] config %s · เขียนซ้ำรวม %u ครั้ง%s\n", ok ? "ติดครบ" : "ไม่ครบ!", g_cfgRetries,
+                g_cfgRetries ? " (บอร์ดนี้ I2C ไม่นิ่ง — ควรบัดกรี SDA/SCL/GND ใหม่)" : "");
+  return ok;
 }
 
 // ── เข้า deep sleep แบบ wake-on-motion ──
@@ -682,6 +709,9 @@ void checkLinkWatchdog(uint32_t now) {
 
 void checkSensorWatchdog(uint32_t now) {
   if (!hasSensor) return;                              // โหมด mock — ไม่ต้องเฝ้า
+  // accel ค้าง suspend = ปัญหาฮาร์ดแวร์ · I2C ยังอ่านได้ (เลยไม่ถูกจับว่า "เงียบ") แต่ข้อมูลเป็น 0
+  // ไม่รีบูตวน (ไม่ช่วย) — แค่ค้างธงไว้ให้ dashboard เห็น
+  if (g_accelDead) { g_healthFlags |= NODE_FLAG_SENSOR_FAULT; return; }
   if (msSince(now, lastImuReadMs) < (int32_t)SENSOR_RECOVER_MS) {   // ยังอ่านได้ = ปกติ
     g_healthFlags &= ~NODE_FLAG_SENSOR_FAULT;
     if (!sensorHealthySinceMs) sensorHealthySinceMs = now;
@@ -799,7 +829,7 @@ void setup() {
 
 #if ENABLE_MOTION_WAKE
   pinMode(MOTION_INT_PIN, INPUT);        // รับ INT1
-  if (hasSensor) configureAnyMotion();
+  const bool motionCfgOk = hasSensor && configureAnyMotion();
   // วินิจฉัยขา GPIO3: สาย INT ถึงจริงไหม (ตอนบูตยังนิ่ง INT ควร idle-low)
   pinMode(MOTION_INT_PIN, INPUT_PULLUP);   delayMicroseconds(400);
   bool _pu = digitalRead(MOTION_INT_PIN);
@@ -810,6 +840,15 @@ void setup() {
                 (_pu && !_pd) ? "ลอย (สายไม่ถึงขา INT!)"
               : (!_pu && !_pd) ? "ถูกดึงต่ำ (สายต่อ INT idle-low OK)"
               : "ถูกดันสูง");
+  // ปลุกได้ก็ต่อเมื่อ (1) config INT เขียนติดครบ และ (2) ขา INT ขับ GPIO3 อยู่จริง (ไม่ลอย)
+  // ขาลอยมีได้ 2 สาเหตุ: สาย INT1→GPIO3 ไม่ถึง หรือ OUT_CTRL เขียนไม่ติด (INT ไม่เปิด output)
+  if (!motionCfgOk || g_accelDead || (_pu && !_pd)) {
+    g_wakeWired = false;
+    g_healthFlags |= NODE_FLAG_WAKE_UNWIRED;
+    Serial.printf("[MOTION] ⚠ ปลุกด้วยการขยับไม่ได้ (%s) → ปิด deep sleep กันหลับแล้วไม่ตื่น\n",
+                  g_accelDead ? "accel ไม่ทำงาน — any-motion ไม่มีทางยิง"
+                  : !motionCfgOk ? "ตั้งค่า INT ไม่ติด — I2C ไม่นิ่ง" : "GPIO3 ลอย — สาย INT1→GPIO3 ไม่ถึง");
+  }
   lastMotionMs = millis();
 #endif
 
@@ -999,7 +1038,7 @@ void loop() {
 #endif
       g_intSeenHigh = false;
 #if MOTION_DEEP_SLEEP
-      if (hasSensor && (uint32_t)msSince(now, lastMotionMs) > MOTION_IDLE_MS)
+      if (hasSensor && g_wakeWired && (uint32_t)msSince(now, lastMotionMs) > MOTION_IDLE_MS)
         enterMotionSleep();
 #endif
     }

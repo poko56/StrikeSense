@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StrikeSense RF Link Analyzer</title>
+<!--
+  StrikeSense RF Link Analyzer — เครื่องมือวัดความแรงสัญญาณ ESP-NOW (RSSI) แบบ real-time
+  ใช้ปรับตำแหน่ง/เสาอากาศของ Strike Node ให้สัญญาณแรงและนิ่งที่สุด
+
+  วิธีใช้:
+    1. ต่อ WiFi "StrikeSense" (AP ของ Main Node)
+    2. เปิดไฟล์นี้ในเบราว์เซอร์ (ดับเบิลคลิกไฟล์ก็ได้ — ทุกอย่าง inline ไม่ต้องใช้เน็ต)
+    3. กด CONNECT (default ws://192.168.4.1/ws)
+    4. ขยับเสา/node → ดู RSSI + PEAK → หาตำแหน่งที่ดีที่สุด
+  ไม่มี node จริง? กด DEMO เพื่อลองดู UI
+-->
+<style>
+  :root{
+    --bg:#0d0f12; --panel:#15181d; --panel2:#1b1f26; --line:#2a2f38;
+    --ink:#e8ebf0; --dim:#8a93a2; --mut:#5a6373;
+    --red:#ff3b47; --accent:#ff3b47;
+    --s1:#2dd4ff; --s2:#ff9f40; --s3:#53e07a; --s4:#b57bff; --s0:#ff5d6c;
+    --ok:#53e07a; --good:#9ad84a; --fair:#ffd24a; --weak:#ff9f40; --bad:#ff4d57;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+       font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1200px;margin:0 auto;padding:14px 16px 40px}
+
+  /* topbar */
+  .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;
+       padding:12px 14px;background:var(--panel);border:1px solid var(--line);
+       border-radius:10px;margin-bottom:14px}
+  .brand{font-weight:800;letter-spacing:.5px;font-size:16px;margin-right:auto;
+         display:flex;align-items:center;gap:9px}
+  .brand b{color:var(--red)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--mut);flex:none}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .dot.demo{background:var(--s1);box-shadow:0 0 8px var(--s1)}
+  input.url{font-family:var(--mono);font-size:12px;background:var(--bg);
+       border:1px solid var(--line);color:var(--ink);border-radius:7px;
+       padding:7px 9px;width:210px}
+  button{font-family:var(--sans);font-weight:700;font-size:12px;letter-spacing:.4px;
+       background:var(--panel2);color:var(--ink);border:1px solid var(--line);
+       border-radius:7px;padding:8px 13px;cursor:pointer;transition:.12s}
+  button:hover{border-color:var(--mut)}
+  button.pri{background:var(--red);border-color:var(--red);color:#fff}
+  button.on{background:#223; border-color:var(--s1); color:var(--s1)}
+  .pill{font-family:var(--mono);font-size:11px;color:var(--dim);
+        display:flex;align-items:center;gap:7px}
+
+  /* node cards */
+  .nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));
+         gap:12px;margin-bottom:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+        padding:14px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--acc,#555)}
+  .chead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  .cname{font-weight:800;font-size:13px;letter-spacing:.4px}
+  .cmac{font-family:var(--mono);font-size:10px;color:var(--mut)}
+  .rssi-now{font-family:var(--mono);font-weight:800;font-size:40px;line-height:1;
+            display:flex;align-items:baseline;gap:6px}
+  .rssi-now .u{font-size:14px;color:var(--dim);font-weight:600}
+  .qlabel{font-size:12px;font-weight:700;letter-spacing:.5px;margin:3px 0 10px}
+  .bar{height:12px;border-radius:7px;background:var(--bg);border:1px solid var(--line);
+       position:relative;overflow:hidden}
+  .bar>i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;transition:width .15s,background .2s}
+  .bar .peak{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;opacity:.9}
+  .stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:11px}
+  .stat{background:var(--panel2);border-radius:7px;padding:7px 8px;text-align:center}
+  .stat .k{font-size:9.5px;color:var(--mut);letter-spacing:.6px;text-transform:uppercase}
+  .stat .v{font-family:var(--mono);font-weight:800;font-size:15px;margin-top:2px}
+  .peakrow{display:flex;align-items:center;justify-content:space-between;
+           margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
+  .peakrow .pk{font-family:var(--mono);font-size:13px}
+  .peakrow .pk b{font-size:17px}
+  .mini{font-size:11px;padding:5px 9px}
+
+  /* chart */
+  .chartwrap{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .charttop{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:8px}
+  .charttop h3{margin:0;font-size:13px;letter-spacing:.5px;margin-right:auto}
+  .ctl{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--dim)}
+  .ctl input[type=range]{width:120px;accent-color:var(--red)}
+  canvas{display:block;width:100%;height:300px;border-radius:7px}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:9px;font-size:11px;color:var(--dim)}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .legend i{width:14px;height:3px;border-radius:2px}
+
+  .empty{color:var(--mut);text-align:center;padding:40px 10px;font-size:13px}
+  .foot{margin-top:12px;font-size:11px;color:var(--mut);font-family:var(--mono);
+        display:flex;flex-wrap:wrap;gap:16px;justify-content:center}
+  .hint{font-size:11.5px;color:var(--dim);background:var(--panel2);border:1px solid var(--line);
+        border-radius:8px;padding:9px 12px;margin-bottom:14px}
+  .hint b{color:var(--s1)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <div class="brand"><span class="dot" id="statusDot"></span>Strike<b>Sense</b> · RF Link Analyzer</div>
+    <input class="url" id="wsUrl" value="ws://192.168.4.1/ws" spellcheck="false">
+    <button class="pri" id="btnConnect">WIFI</button>
+    <button class="pri" id="btnSerial">USB SERIAL</button>
+    <button id="btnDemo">DEMO</button>
+    <span class="pill"><span id="statusTxt">disconnected</span> · <span id="ppsTotal">0 pps</span></span>
+  </div>
+
+  <div class="hint">
+    🔌 <b>USB SERIAL:</b> เสียบ Main Node เข้าคอมด้วยสาย → กด USB SERIAL → เลือก port (ใช้ Chrome/Edge · ปิด Serial Monitor ของ Arduino IDE ก่อน) — ไม่ต้องต่อ WiFi StrikeSense<br>
+    🎯 <b>ปรับเสา:</b> ค่อยๆ ขยับ node/เสาอากาศ → ดูเลข RSSI ตัวใหญ่ (ยิ่งใกล้ 0 ยิ่งแรง เช่น −45 ดีกว่า −80)
+    และดู <b>PEAK</b> (ค่าดีสุดที่เคยเจอ) เพื่อหาตำแหน่งที่ดีที่สุด · กด <b>RESET PEAK</b> ก่อนลองตำแหน่งใหม่
+  </div>
+
+  <div class="nodes" id="nodes">
+    <div class="empty" id="emptyMsg">ยังไม่มีสัญญาณ — กด CONNECT (ต่อ WiFi StrikeSense อยู่) หรือกด DEMO เพื่อลองดู</div>
+  </div>
+
+  <div class="chartwrap">
+    <div class="charttop">
+      <h3>📈 RSSI ตามเวลา (dBm)</h3>
+      <div class="ctl">ช่วงเวลา <input type="range" id="zoom" min="5" max="90" value="20"><span id="zoomVal" class="pill">20s</span></div>
+      <button class="mini" id="btnPause">⏸ PAUSE</button>
+    </div>
+    <canvas id="chart"></canvas>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div class="foot">
+    <span id="fRx">rx 0</span><span id="fDur">0s</span><span id="fBest">best —</span>
+    <span>RSSI: −30 แรงมาก · −65 ดี · −80 อ่อน · −90 ขอบหลุด</span>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ───────────────────────── config / helpers ─────────────────────────
+const HEADER = 16;                 // WS frame header bytes (ตรงกับ main-node)
+const SLOT_NAMES = {0:"Unassigned",1:"Left Hand",2:"Right Hand",3:"Left Shin",4:"Right Shin"};
+const SLOT_COLOR = {1:"--s1",2:"--s2",3:"--s3",4:"--s4"};
+const EXTRA_COLORS = ["--s0","#e2e86b","#ff7ad9","#7ae0ff"];
+const HIST_MS = 95000;             // เก็บประวัติ RSSI 95 วินาที
+const RSSI_TOP = -30, RSSI_BOT = -95;
+const css = v => v.startsWith("#") ? v : getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function quality(r){
+  if (r >= -50) return {t:"EXCELLENT", c:css("--ok")};
+  if (r >= -62) return {t:"GOOD",      c:css("--good")};
+  if (r >= -72) return {t:"FAIR",      c:css("--fair")};
+  if (r >= -82) return {t:"WEAK",      c:css("--weak")};
+  return               {t:"VERY WEAK", c:css("--bad")};
+}
+const rssiToPct = r => Math.max(0, Math.min(100, (r - RSSI_BOT)/(RSSI_TOP - RSSI_BOT)*100));
+const clampR = r => Math.max(RSSI_BOT, Math.min(RSSI_TOP, r));
+
+// ───────────────────────── state ─────────────────────────
+// key: MAC (USB serial) หรือ "slot:N" (WiFi WS — frame ไม่มี MAC)
+const nodes = new Map();
+let extraIdx = 0;
+function ensureNode(key, slot, mac){
+  let n = nodes.get(key);
+  if (!n){
+    n = { key, slot, mac, cur:null, peak:-999, sum:0, cnt:0,
+          hist:[], lastSeq:null, recvWin:[], gapWin:[], el:null,
+          color: css(SLOT_COLOR[slot] || EXTRA_COLORS[extraIdx++ % EXTRA_COLORS.length]) };
+    nodes.set(key, n);
+    buildCard(n);
+  }
+  if (slot !== n.slot){ n.slot = slot; relabel(n); }
+  return n;
+}
+let totalRx = 0, startT = 0, bestEver = null, source = "—";
+let paused = false, zoomSec = 20;
+
+// หนึ่ง sample = ค่าเฉลี่ยของ n แพ็กเก็ต (WS: n=1 · serial: รวม 100ms)
+function onSample(key, slot, mac, avg, mn, mx, n, gaps){
+  const now = performance.now();
+  if (!startT) startT = now;
+  totalRx += n;
+  const nd = ensureNode(key, slot, mac);
+  nd.cur = avg;
+  if (avg > nd.peak) nd.peak = avg;
+  if (bestEver === null || avg > bestEver) bestEver = avg;
+  nd.sum += avg*n; nd.cnt += n;
+  if (!paused){
+    nd.hist.push({t:now, r:avg, mn, mx});
+    const cut = now - HIST_MS;
+    while (nd.hist.length && nd.hist[0].t < cut) nd.hist.shift();
+  }
+  nd.recvWin.push({t:now, n});
+  if (gaps) nd.gapWin.push({t:now, g:gaps});
+}
+
+// ───────────────────────── WiFi WebSocket ─────────────────────────
+let ws = null;
+function connectWs(){
+  stopAll();
+  const url = document.getElementById("wsUrl").value.trim();
+  setStatus("connecting…");
+  try { ws = new WebSocket(url); } catch(e){ setStatus("bad url"); return; }
+  ws.binaryType = "arraybuffer";
+  ws.onopen  = () => { source="WiFi"; setStatus("WiFi connected", "on"); };
+  ws.onclose = () => { if (ws){ setStatus("disconnected"); ws=null; } };
+  ws.onerror = () => {};
+  ws.onmessage = ev => { if (typeof ev.data !== "string") decodeWs(ev.data); };
+}
+function decodeWs(buf){
+  const dv = new DataView(buf); let off = 0;
+  while (off + HEADER <= dv.byteLength){
+    if (dv.getUint8(off) !== 0x01) break;
+    const frameLen = HEADER + dv.getUint8(off+2)*12;
+    if (off + frameLen > dv.byteLength) break;
+    const slot = dv.getUint8(off+1), rssi = dv.getInt8(off+3), seq = dv.getUint32(off+4, true);
+    const key = "slot:"+slot;
+    const nd = ensureNode(key, slot, null);
+    let gap = 0;
+    if (nd.lastSeq !== null && seq > nd.lastSeq + 1) gap = seq - nd.lastSeq - 1;
+    if (nd.lastSeq === null || seq > nd.lastSeq) nd.lastSeq = seq;
+    onSample(key, slot, null, rssi, rssi, rssi, 1, gap);
+    off += frameLen;
+  }
+}
+
+// ───────────────────────── USB Serial (Web Serial API) ─────────────────────────
+// Main Node พิมพ์: $R,<mac>,<slot>,<n>,<avg>,<min>,<max>,<gaps>  ทุก 100ms ต่อโหนด
+let serialPort = null, serialReader = null, serialLines = 0;
+async function connectSerial(){
+  if (!("serial" in navigator)){
+    setStatus("เบราว์เซอร์นี้ไม่รองรับ USB — ใช้ Chrome หรือ Edge");
+    return;
+  }
+  stopAll();
+  try {
+    serialPort = await navigator.serial.requestPort();
+    await serialPort.open({ baudRate: 115200 });
+    // DTR=1 RTS=0 → อ่านได้โดยไม่สั่งบอร์ดรีเซ็ต/เข้า download
+    try { await serialPort.setSignals({ dataTerminalReady: true, requestToSend: false }); } catch {}
+  } catch (e) {
+    setStatus(e.name === "NotFoundError" ? "ไม่ได้เลือก port" :
+              "เปิด port ไม่ได้ (ปิด Serial Monitor ของ Arduino IDE ก่อน)");
+    serialPort = null; return;
+  }
+  source = "USB"; setStatus("USB connected", "on");
+  readSerialLoop();
+}
+async function readSerialLoop(){
+  const dec = new TextDecoder();
+  let buf = "";
+  while (serialPort && serialPort.readable){
+    serialReader = serialPort.readable.getReader();
+    try {
+      for (;;){
+        const { value, done } = await serialReader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0){
+          parseSerialLine(buf.slice(0, i).trim());
+          buf = buf.slice(i + 1);
+        }
+        if (buf.length > 4096) buf = "";            // กันขยะสะสม
+      }
+    } catch (e) {
+      setStatus("USB หลุด — ถอด/เสียบใหม่แล้วกด USB SERIAL");
+    } finally {
+      try { serialReader.releaseLock(); } catch {}
+    }
+    if (!serialPort) break;
+    break;
+  }
+}
+function parseSerialLine(line){
+  if (!line.startsWith("$R,")) return;             // log อื่นๆ ([STATS] ฯลฯ) ข้าม
+  const p = line.split(",");
+  if (p.length < 8) return;
+  const mac = p[1], slot = +p[2], n = +p[3], avg = +p[4], mn = +p[5], mx = +p[6], gaps = +p[7];
+  if (!n || Number.isNaN(avg)) return;
+  serialLines++;
+  onSample(mac, slot, mac, avg, mn, mx, n, gaps);
+}
+async function disconnectSerial(){
+  const port = serialPort; serialPort = null;
+  try { if (serialReader) await serialReader.cancel(); } catch {}
+  try { if (port) await port.close(); } catch {}
+  serialReader = null;
+}
+
+// ───────────────────────── demo ─────────────────────────
+let demoTimer = null;
+function startDemo(){
+  stopAll();
+  source = "DEMO"; setStatus("DEMO", "demo");
+  const demo = [{mac:"DE:MO:00:00:00:01", slot:1, base:-58},{mac:"DE:MO:00:00:00:02", slot:0, base:-71}];
+  demoTimer = setInterval(() => {
+    for (const d of demo){
+      d.base = Math.max(-90, Math.min(-42, d.base + (Math.random()-0.5)*1.4));
+      const rs = Array.from({length:5}, () => Math.round(d.base + (Math.random()-0.5)*5));
+      const gaps = Math.random() < (d.base < -80 ? 0.5 : 0.08) ? 1 : 0;
+      onSample(d.mac, d.slot, d.mac, Math.round(rs.reduce((a,b)=>a+b)/5),
+               Math.min(...rs), Math.max(...rs), 5, gaps);
+    }
+  }, 100);   // เหมือน serial: สรุปทุก 100ms (50 pps/node)
+}
+
+function stopAll(){
+  if (ws){ const w = ws; ws = null; try{ w.onclose=null; w.close(); }catch{} }
+  if (demoTimer){ clearInterval(demoTimer); demoTimer = null; }
+  if (serialPort) disconnectSerial();
+  document.getElementById("btnDemo").classList.remove("on");
+  source = "—";
+}
+
+// ───────────────────────── UI: status ─────────────────────────
+function setStatus(txt, cls){
+  document.getElementById("statusTxt").textContent = txt;
+  document.getElementById("statusDot").className = "dot" + (cls ? " "+cls : "");
+}
+
+// ───────────────────────── UI: cards ─────────────────────────
+function nodeTitle(n){
+  if (n.slot && SLOT_NAMES[n.slot]) return SLOT_NAMES[n.slot];
+  return n.mac ? "Node …" + n.mac.slice(-5) : (SLOT_NAMES[n.slot] ?? "Slot "+n.slot);
+}
+function nodeSub(n){ return (n.mac ? n.mac + " · " : "") + "slot " + n.slot; }
+function relabel(n){
+  if (!n.el) return;
+  n.el.querySelector(".cname").textContent = nodeTitle(n);
+  n.el.querySelector(".cmac").textContent = nodeSub(n);
+}
+function buildCard(n){
+  document.getElementById("emptyMsg")?.remove();
+  const col = n.color;
+  const el = document.createElement("div");
+  el.className = "card"; el.style.setProperty("--acc", col);
+  el.innerHTML = `
+    <div class="chead">
+      <div><div class="cname" style="color:${col}"></div><div class="cmac"></div></div>
+    </div>
+    <div class="rssi-now"><span class="val">—</span><span class="u">dBm</span></div>
+    <div class="qlabel">—</div>
+    <div class="bar"><i></i><div class="peak"></div></div>
+    <div class="stats">
+      <div class="stat"><div class="k">avg</div><div class="v avg">—</div></div>
+      <div class="stat"><div class="k">pps</div><div class="v pps">0</div></div>
+      <div class="stat"><div class="k">loss</div><div class="v loss">0%</div></div>
+    </div>
+    <div class="peakrow">
+      <div class="pk">PEAK <b class="peakv" style="color:${col}">—</b> <span class="u" style="font-size:11px;color:var(--dim)">dBm</span></div>
+      <button class="mini btnrp">RESET PEAK</button>
+    </div>`;
+  el.querySelector(".btnrp").onclick = () => { n.peak = n.cur ?? -999; n.sum = 0; n.cnt = 0; };
+  document.getElementById("nodes").appendChild(el);
+  n.el = el;
+  relabel(n);
+}
+
+function renderCards(now){
+  for (const n of nodes.values()){
+    if (!n.el) continue;
+    const cut = now - 1000;
+    while (n.recvWin.length && n.recvWin[0].t < cut) n.recvWin.shift();
+    while (n.gapWin.length && n.gapWin[0].t < cut) n.gapWin.shift();
+    const pps  = n.recvWin.reduce((s,x)=>s+x.n,0);
+    const gaps = n.gapWin.reduce((s,x)=>s+x.g,0);
+    const lossPct = (pps+gaps) ? Math.round(gaps/(pps+gaps)*100) : 0;
+    const stale = !n.recvWin.length;
+    const q = n.cur===null ? {t:"—",c:css("--mut")} : stale ? {t:"NO SIGNAL",c:css("--bad")} : quality(n.cur);
+    const el = n.el;
+    el.querySelector(".val").textContent = n.cur===null ? "—" : n.cur;
+    el.style.opacity = stale && n.cur!==null ? .55 : 1;
+    const ql = el.querySelector(".qlabel"); ql.textContent = q.t; ql.style.color = q.c;
+    const bar = el.querySelector(".bar>i");
+    bar.style.width = (n.cur===null?0:rssiToPct(n.cur)) + "%"; bar.style.background = q.c;
+    el.querySelector(".peak").style.left = (n.peak<=-999?0:rssiToPct(n.peak)) + "%";
+    el.querySelector(".avg").textContent  = n.cnt ? Math.round(n.sum/n.cnt) : "—";
+    el.querySelector(".pps").textContent  = pps;
+    const lossEl = el.querySelector(".loss");
+    lossEl.textContent = lossPct + "%";
+    lossEl.style.color = lossPct>10 ? css("--bad") : lossPct>3 ? css("--fair") : css("--ink");
+    el.querySelector(".peakv").textContent = n.peak<=-999 ? "—" : n.peak;
+  }
+}
+
+// ───────────────────────── chart ─────────────────────────
+const cv = document.getElementById("chart"), ctx = cv.getContext("2d");
+function sizeCanvas(){
+  const dpr = window.devicePixelRatio||1;
+  cv.width = cv.clientWidth*dpr; cv.height = cv.clientHeight*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener("resize", sizeCanvas);
+let frozenAt = null;
+
+function drawChart(now){
+  const W = cv.clientWidth, H = cv.clientHeight;
+  ctx.clearRect(0,0,W,H);
+  const padL=42, padR=10, padT=10, padB=20;
+  const x0=padL, x1=W-padR, y0=padT, y1=H-padB;
+  const tEnd = paused ? (frozenAt ?? now) : now, tStart = tEnd - zoomSec*1000;
+  const yFor = r => y0 + (RSSI_TOP - r)/(RSSI_TOP - RSSI_BOT)*(y1-y0);
+  const xFor = t => x0 + (t - tStart)/(tEnd - tStart)*(x1-x0);
+
+  const bands = [[-30,-50,"--ok"],[-50,-62,"--good"],[-62,-72,"--fair"],[-72,-82,"--weak"],[-82,-95,"--bad"]];
+  for (const [hi,lo,c] of bands){
+    ctx.fillStyle = hexA(css(c), 0.07);
+    ctx.fillRect(x0, yFor(hi), x1-x0, yFor(lo)-yFor(hi));
+  }
+  ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--mut");
+  ctx.font = "11px "+css("--mono"); ctx.textAlign="right"; ctx.textBaseline="middle";
+  for (let r=-40; r>=-90; r-=10){
+    const y = yFor(r);
+    ctx.globalAlpha=.5; ctx.beginPath(); ctx.moveTo(x0,y); ctx.lineTo(x1,y); ctx.stroke(); ctx.globalAlpha=1;
+    ctx.fillText(r, x0-6, y);
+  }
+  ctx.textAlign="center"; ctx.textBaseline="top";
+  const step = Math.max(5, Math.round(zoomSec/6/5)*5);
+  for (let s=0; s<=zoomSec; s+=step){
+    const x = xFor(tEnd - s*1000);
+    if (x>=x0-1) ctx.fillText("-"+s+"s", x, y1+4);
+  }
+
+  for (const n of nodes.values()){
+    const pts = n.hist.filter(p => p.t >= tStart-200 && p.t <= tEnd+50);
+    if (pts.length<2) continue;
+    // แถบ min–max (เห็นความแกว่งของสัญญาณ)
+    ctx.fillStyle = hexA(n.color, 0.13);
+    ctx.beginPath();
+    pts.forEach((p,i)=>{ const x=xFor(p.t), y=yFor(clampR(p.mx)); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    for (let i=pts.length-1;i>=0;i--){ const p=pts[i]; ctx.lineTo(xFor(p.t), yFor(clampR(p.mn))); }
+    ctx.closePath(); ctx.fill();
+    // เส้นค่าเฉลี่ย
+    ctx.strokeStyle = n.color; ctx.lineWidth = 1.8; ctx.lineJoin="round";
+    ctx.beginPath();
+    pts.forEach((p,i)=>{ const x=xFor(p.t), y=yFor(clampR(p.r)); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    ctx.stroke();
+    if (!paused && n.cur!==null){
+      const last = pts[pts.length-1];
+      ctx.fillStyle=n.color; ctx.beginPath(); ctx.arc(xFor(last.t), yFor(clampR(last.r)), 3.2, 0, 7); ctx.fill();
+    }
+  }
+  if (paused){
+    ctx.fillStyle = css("--s1"); ctx.font = "bold 11px "+css("--mono"); ctx.textAlign="right"; ctx.textBaseline="top";
+    ctx.fillText("PAUSED", x1-4, y0+4);
+  }
+}
+function hexA(hex,a){
+  hex=hex.replace("#","");
+  if(hex.length===3) hex=hex.split("").map(c=>c+c).join("");
+  const n=parseInt(hex,16);
+  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`;
+}
+function renderLegend(){
+  document.getElementById("legend").innerHTML = [...nodes.values()].map(n=>
+    `<span><i style="background:${n.color}"></i>${nodeTitle(n)}</span>`).join("");
+}
+
+// ───────────────────────── loop ─────────────────────────
+function loop(){
+  const now = performance.now();
+  renderCards(now);
+  drawChart(now);
+  document.getElementById("ppsTotal").textContent =
+    [...nodes.values()].reduce((s,n)=>s+n.recvWin.reduce((a,x)=>a+x.n,0),0) + " pps";
+  document.getElementById("fRx").textContent = "src " + source + " · rx " + totalRx;
+  document.getElementById("fDur").textContent = startT ? Math.round((now-startT)/1000)+"s" : "0s";
+  document.getElementById("fBest").textContent = bestEver===null ? "best —" : "best "+bestEver+" dBm";
+  requestAnimationFrame(loop);
+}
+
+// ───────────────────────── controls ─────────────────────────
+document.getElementById("btnConnect").onclick = () => {
+  if (ws){ stopAll(); setStatus("disconnected"); } else connectWs();
+};
+document.getElementById("btnSerial").onclick = () => {
+  if (serialPort){ stopAll(); setStatus("disconnected"); } else connectSerial();
+};
+document.getElementById("btnDemo").onclick = (e) => {
+  if (demoTimer){ stopAll(); setStatus("disconnected"); }
+  else { startDemo(); e.target.classList.add("on"); }
+};
+document.getElementById("btnPause").onclick = (e) => {
+  paused = !paused;
+  frozenAt = paused ? performance.now() : null;
+  e.target.textContent = paused ? "▶ RESUME" : "⏸ PAUSE";
+  e.target.classList.toggle("on", paused);
+};
+const zoomEl = document.getElementById("zoom");
+zoomEl.oninput = () => { zoomSec = +zoomEl.value; document.getElementById("zoomVal").textContent = zoomSec+"s"; };
+if ("serial" in navigator) navigator.serial.addEventListener("disconnect", () => {
+  if (serialPort){ disconnectSerial(); setStatus("USB ถูกถอด"); }
+});
+
+setInterval(renderLegend, 1000);
+sizeCanvas();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

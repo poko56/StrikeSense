@@ -68,6 +68,15 @@
 // frames.
 #define DEBUG_ESPNOW_RX 0
 
+// RSSI stream over USB serial for tools/rf-analyzer (plug the Main Node into a
+// laptop, no WiFi needed). Aggregated per node every RSSI_STREAM_MS and printed
+// from loop() — never from the radio callback — as one line per node:
+//   $R,<mac>,<slot>,<n>,<avg>,<min>,<max>,<gaps>
+// ~10 short lines/s per node; Serial.setTxTimeoutMs(0) means it never blocks
+// when no host is attached.
+#define SERIAL_RSSI_STREAM 1
+#define RSSI_STREAM_MS 100
+
 // ============================================================
 //  PROTOCOL (shared with Strike Node firmware)
 // ============================================================
@@ -195,6 +204,7 @@ struct NodeMapping {
 #define NODE_FLAG_SENSOR_FAULT 0x0001
 #define NODE_FLAG_LINK_FAULT 0x0002
 #define NODE_FLAG_BATT_UNWIRED 0x0004
+#define NODE_FLAG_WAKE_UNWIRED 0x0008 // INT→GPIO3 wire missing: node can't wake, so it won't sleep
 #define NODE_BATT_MV_SHIFT 4
 
 struct SessionStats {
@@ -1517,6 +1527,7 @@ static void registerRoutes() {
       // battUnwired means "reported, but the divider isn't fitted" — the
       // dashboard must not draw those two as a flat 0 %.
       o["battUnwired"] = (nodes[i].healthFlags & NODE_FLAG_BATT_UNWIRED) != 0;
+      o["wakeUnwired"] = (nodes[i].healthFlags & NODE_FLAG_WAKE_UNWIRED) != 0;
       o["battMv"] = nodes[i].battMv;
       o["charging"] = nodes[i].chargeState > 0;
       o["battTrendMv"] = nodes[i].battTrendMv;
@@ -2245,6 +2256,62 @@ uint32_t quietDrops() { return g_quietDrops; }
 // ============================================================
 static uint32_t g_lastStatsLogMs = 0;
 
+#if SERIAL_RSSI_STREAM
+// Per-node RSSI aggregate, fed from the drain loop and flushed to serial.
+namespace RssiStream {
+struct Acc {
+  uint8_t mac[6];
+  uint8_t slot;
+  uint16_t n, gaps;
+  int32_t sum;
+  int8_t mn, mx;
+  uint32_t lastSeq;
+  bool haveSeq, used;
+};
+static Acc g_acc[8];
+static uint32_t g_lastFlushMs = 0;
+
+static void note(const ImuFrame &f) {
+  int idx = -1, freeIdx = -1;
+  for (int i = 0; i < 8; ++i) {
+    if (g_acc[i].used && memcmp(g_acc[i].mac, f.mac, 6) == 0) { idx = i; break; }
+    if (!g_acc[i].used && freeIdx < 0) freeIdx = i;
+  }
+  if (idx < 0) {
+    if (freeIdx < 0) return;
+    idx = freeIdx;
+    g_acc[idx] = {};
+    memcpy(g_acc[idx].mac, f.mac, 6);
+    g_acc[idx].used = true;
+  }
+  Acc &a = g_acc[idx];
+  a.slot = (uint8_t)f.slot;
+  if (a.n == 0) { a.mn = f.rssi; a.mx = f.rssi; }
+  if (f.rssi < a.mn) a.mn = f.rssi;
+  if (f.rssi > a.mx) a.mx = f.rssi;
+  a.sum += f.rssi;
+  a.n++;
+  if (a.haveSeq && f.seq > a.lastSeq + 1) a.gaps += (uint16_t)(f.seq - a.lastSeq - 1);
+  if (!a.haveSeq || f.seq > a.lastSeq) a.lastSeq = f.seq;
+  a.haveSeq = true;
+}
+
+static void flush() {
+  const uint32_t now = millis();
+  if (now - g_lastFlushMs < RSSI_STREAM_MS) return;
+  g_lastFlushMs = now;
+  for (auto &a : g_acc) {
+    if (!a.used || a.n == 0) continue;
+    Serial.printf("$R,%02X:%02X:%02X:%02X:%02X:%02X,%u,%u,%ld,%d,%d,%u\n",
+                  a.mac[0], a.mac[1], a.mac[2], a.mac[3], a.mac[4], a.mac[5],
+                  (unsigned)a.slot, (unsigned)a.n, (long)(a.sum / a.n),
+                  (int)a.mn, (int)a.mx, (unsigned)a.gaps);
+    a.n = 0; a.gaps = 0; a.sum = 0;   // keep mac/lastSeq for gap tracking
+  }
+}
+} // namespace RssiStream
+#endif
+
 static StatusLed::State pickLedState() {
   if (!SdLogger::isReady())
     return StatusLed::SD_ERROR;
@@ -2362,8 +2429,14 @@ void loop() {
     if (Session::isActive())
       SdLogger::logFrame(frame);
     WebServerApp::broadcastImuFrame(frame);
+#if SERIAL_RSSI_STREAM
+    RssiStream::note(frame);
+#endif
     drained++;
   }
+#if SERIAL_RSSI_STREAM
+  RssiStream::flush();
+#endif
 
   // Log a joining node once, from here — never from the RX callback.
   uint8_t newMac[6];

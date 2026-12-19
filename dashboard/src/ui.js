@@ -514,7 +514,7 @@ function renderNodes() {
     [n.mac, n.slot, n.batteryPct, Math.round((n.rssi || 0) / 3), n.packetsRx, n.seqGaps,
      (n.ageMs || 0) > 3000 ? 1 : 0,
      (n.ageMs || 0) > 10000 ? 1 : 0,
-     n.sensorFault ? 1 : 0, n.linkFault ? 1 : 0, n.battUnwired ? 1 : 0, n.battMv || 0,
+     n.sensorFault ? 1 : 0, n.linkFault ? 1 : 0, n.battUnwired ? 1 : 0, n.wakeUnwired ? 1 : 0, n.battMv || 0,
      n.charging ? 1 : 0, n.battTrendMv || 0,
      state.calibration.offsets.has(n.slot) ? 1 : 0,
      state.calibration.activeSlots.has(n.slot) ? 1 : 0].join(',')).join('|');
@@ -565,6 +565,7 @@ function renderNodes() {
         </div>
         ${n.sensorFault ? `<div class="nc-fault">⚠ เซนเซอร์ไม่ตอบสนอง — วิทยุปกติแต่ BMI160 อ่านไม่ได้ · กด "แก้อาการค้าง"</div>` : ''}
         ${n.linkFault   ? `<div class="nc-fault">⚠ ส่งข้อมูลไม่ออก — โหนดกำลังพยายามเชื่อมใหม่เอง</div>` : ''}
+        ${n.wakeUnwired ? `<div class="nc-fault">⚠ สายปลุก (INT→GPIO3) ไม่ถึง — ปิดโหมดหลับไว้ (ไม่งั้นหลับแล้วปลุกไม่ติด) · บัดกรีสาย INT ใหม่</div>` : ''}
         <div class="nc-row">
           <span class="meta-k">SLOT</span>
           <select class="nc-slot-sel" data-mac="${n.mac}">
@@ -1866,6 +1867,8 @@ export function openShortcutsModal() {
       <div><kbd>F</kbd> Fullscreen presentation</div>
       <div><kbd>H</kbd> Toggle body heatmap</div>
       <div><kbd>T</kbd> Toggle theme</div>
+      <div><kbd>D</kbd> Developer mode</div>
+      <div><kbd>G</kbd> DEV page · link scope</div>
       <div><kbd>1</kbd>–<kbd>4</kbd> Filter strike log</div>
       <div><kbd>0</kbd> Filter: all slots</div>
       <div><kbd>Esc</kbd> Close modal</div>

@@ -4,6 +4,7 @@ import { applyOffset, isCalibrating, collectSample } from './calibrate.js';
 import { aiOnStrike, aiPushSample, aiDetectParams, aiStrikeNorm } from './aimodel.js';
 import { createDetector } from './detector.js';
 import { scoreStrike } from './strikescore.js';
+import { scopeFrame } from './linkscope.js';
 
 // One detector for the whole rig; it keeps its own per-slot state. Rebuilt
 // whenever the active settings change, because a detector carries the arm/search
@@ -79,6 +80,7 @@ function ensureLive(slot, mac) {
 }
 
 export function ingestBatch({ slot, rssi, mac, samples, seq, recvMs }) {
+  scopeFrame(slot, rssi, mac);          // dev LINK SCOPE (also sees unassigned nodes)
   if (slot === 0) return;
 
   // Calibration mode: collect raw samples, skip detection so the user can hold still

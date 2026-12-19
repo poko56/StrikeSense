@@ -200,6 +200,119 @@ body {
 body:not(.is-dev) .logger-block { display: none; }
 body:not(.is-dev) .diag-block   { display: none; }
 body:not(.is-dev) .ai-block     { display: none; }
+body:not(.is-dev) .scope-block  { display: none; }
+
+/* ──────── dev-mode LINK SCOPE (signal + power) ──────── */
+.scope-block .bad  { color: var(--blood-bright); }
+.scope-block .warn { color: var(--amber); }
+.scope-block .ok   { color: var(--teal-on); }
+.scope-bar { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.scope-win { display: flex; gap: 4px; }
+.scope-nodes { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.scope-nodes .chip { display: inline-flex; align-items: center; gap: 5px; }
+.scope-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.scope-hub {
+  margin-top: 8px; padding: 6px 8px; color: var(--paper-2);
+  background: var(--ink-0); border: 1px solid var(--rule); border-radius: var(--radius);
+}
+.scope-hub b { color: var(--paper); font-weight: 600; }
+.scope-sum { display: grid; gap: 8px; margin-top: 8px; grid-template-columns: 1fr; }
+.scope-card {
+  border: 1px solid var(--rule-2); border-left: 3px solid var(--c, var(--paper-3));
+  border-radius: var(--radius); padding: 8px; background: var(--ink-2);
+}
+.scope-card-h { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 6px; }
+.scope-card-h .mono { font-size: 10px; }
+.scope-state { margin-left: auto; font: 600 10px var(--f-mono); letter-spacing: .06em; }
+.scope-slot { display: flex; align-items: baseline; gap: 6px; margin: -2px 0 8px; font-size: 12px; }
+.scope-slot i { font: normal 600 9px var(--f-mono); letter-spacing: .08em; color: var(--paper-3); }
+.scope-slot span { color: var(--paper); font-weight: 600; margin-right: 8px; }
+.scope-fault { font-size: 11px; color: var(--amber); margin: -4px 0 8px; }
+.scope-full .scope-slot { font-size: 14px; }
+.scope-full .scope-slot i { font-size: 11px; }
+.scope-full .scope-fault { font-size: 13px; }
+.scope-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 8px; }
+.scope-grid > div { display: flex; flex-direction: column; min-width: 0; }
+.scope-grid i { font-style: normal; font-size: 9px; color: var(--paper-3); letter-spacing: .04em; }
+.scope-grid b { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.scope-grid small { font-size: 9px; color: var(--paper-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scope-charts { display: grid; gap: 8px; margin-top: 10px; grid-template-columns: 1fr; }
+.scope-chart {
+  background: var(--ink-0); border: 1px solid var(--rule); border-radius: var(--radius); padding: 6px 4px 2px;
+}
+.scope-chart canvas { display: block; width: 100%; height: 120px; touch-action: pan-y; cursor: crosshair; }
+.scope-lbl { font: 600 10px var(--f-mono); letter-spacing: .05em; color: var(--paper-2); padding: 0 4px 4px; }
+.scope-lbl .dim { font-weight: 400; }
+.scope-events { display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
+.scope-ev { display: flex; align-items: center; gap: 6px; font-size: 11px; white-space: nowrap; }
+.mt-2 { margin-top: 8px; }
+
+body:not(.is-dev) .dev-only { display: none; }
+.scope-pagehead { display: none; }
+.scope-open {
+  display: block; width: 100%; margin-top: 8px; padding: 10px; cursor: pointer;
+  font: 600 13px var(--f-body); color: var(--paper); background: var(--ink-3);
+  border: 1px solid var(--paper-3); border-radius: var(--radius);
+}
+.scope-open:hover { border-color: var(--paper); }
+.sc-events .scope-events { padding: 0 4px 4px; }
+
+/* ── DEV PAGE: the same block lifted out to <body> and laid out as a page ── */
+body.scope-lock { overflow: hidden; }
+.scope-block.scope-full {
+  position: fixed; inset: 0; z-index: 900; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: var(--ink-1); padding: 0 20px 28px;
+}
+.scope-full .scope-compacthead { display: none; }
+.scope-full .scope-pagehead {
+  display: flex; align-items: center; gap: 14px;
+  position: sticky; top: 0; z-index: 2; margin: 0 -20px; padding: 10px 20px;
+  background: var(--ink-0); border-bottom: 1px solid var(--rule-2);
+}
+.scope-full .scope-title { display: flex; flex-direction: column; line-height: 1.2; }
+.scope-full .scope-title .kicker { font-size: 15px; letter-spacing: .12em; color: var(--paper); }
+.scope-live { margin-left: auto; font-size: 12px; color: var(--teal-on); }
+.scope-live.paused { color: var(--amber); }
+.scope-full .scope-bar {
+  position: sticky; top: 55px; z-index: 2; margin: 0 -20px; padding: 8px 20px;
+  background: var(--ink-1); border-bottom: 1px solid var(--rule);
+}
+.scope-full .scope-bar .chip { min-height: 30px; font-size: 12px; }
+.scope-full .scope-nodes { margin-top: 0; }
+.scope-full .scope-hub { font-size: 13px; padding: 8px 12px; margin-top: 12px; }
+.scope-full .scope-sum { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-top: 12px; }
+.scope-full .scope-card { padding: 12px 14px; }
+.scope-full .scope-card-h { font-size: 15px; margin-bottom: 10px; }
+.scope-full .scope-card-h .mono { font-size: 11px; }
+.scope-full .scope-state { font-size: 12px; }
+.scope-full .scope-grid { gap: 10px 12px; }
+.scope-full .scope-grid i { font-size: 11px; }
+.scope-full .scope-grid b { font-size: 20px; }
+.scope-full .scope-grid small { font-size: 11px; }
+.scope-full .scope-charts {
+  grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px;
+  grid-template-areas: "rssi rssi" "loss rate" "batt events";
+}
+.scope-full .sc-rssi { grid-area: rssi; }
+.scope-full .sc-loss { grid-area: loss; }
+.scope-full .sc-rate { grid-area: rate; }
+.scope-full .sc-batt { grid-area: batt; }
+.scope-full .sc-events { grid-area: events; }
+.scope-full .scope-chart { padding: 10px 8px 4px; }
+.scope-full .scope-lbl { font-size: 12px; padding-bottom: 8px; }
+.scope-full .sc-rssi canvas { height: min(38vh, 360px); }
+.scope-full .scope-chart canvas { height: min(28vh, 260px); }
+.scope-full .scope-events { max-height: min(28vh, 260px); }
+.scope-full .scope-ev { font-size: 12.5px; gap: 8px; }
+@media (max-width: 900px) {
+  .scope-block.scope-full { padding: 0 10px 20px; }
+  .scope-full .scope-pagehead, .scope-full .scope-bar { margin: 0 -10px; padding-left: 10px; padding-right: 10px; }
+  .scope-full .scope-bar { top: 52px; }
+  .scope-full .scope-charts { grid-template-columns: 1fr; grid-template-areas: "rssi" "loss" "rate" "batt" "events"; }
+  .scope-full .scope-sum { grid-template-columns: 1fr; }
+  .scope-full .scope-chart canvas, .scope-full .sc-rssi canvas { height: 200px; }
+  .scope-full .scope-grid b { font-size: 17px; }
+}
 
 /* ──────── dev-mode diagnostic console ──────── */
 .diag-bar { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }

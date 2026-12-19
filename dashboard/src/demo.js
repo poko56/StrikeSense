@@ -40,6 +40,16 @@ export function startDemo() {
     for (const n of DEMO_NODES) {
       pushSyntheticBatch(n.slot, baseline(n.slot));
     }
+    // link + battery noise for the dev LINK SCOPE: slow drain, occasional loss,
+    // and slot 4 drops out for ~8 s once a minute
+    const sec = Math.floor((Date.now() - demoT0) / 1000);
+    for (const n of state.nodes) {
+      n.battMv = Math.round((n.battMv || 3700 + n.batteryPct * 5) - 0.05 - Math.random() * 0.1);
+      if (Math.random() < 0.25) n.seqGaps += Math.floor(Math.random() * (n.slot === 4 ? 12 : 3));
+      n.rssi = (DEMO_NODES.find(d => d.mac === n.mac)?.rssi ?? -60) + Math.round(Math.sin(sec / 20 + n.slot) * 6);
+      if (n.slot === 4 && sec % 60 >= 40 && sec % 60 < 48) n.ageMs = (sec % 60 - 40) * 1000 + 1500;
+      else if (n.ageMs > 1000) n.ageMs = 20;           // outage over — let frames flow again
+    }
     // gentle host updates
     state.hostStatus.uptimeMs += 1000;
     state.hostStatus.rx += DEMO_NODES.length * 50;
@@ -83,16 +93,19 @@ function strikeWave(slot) {
 }
 
 function pushSyntheticBatch(slot, samples) {
+  const node0 = state.nodes.find(n => n.slot === slot);
+  if (node0 && node0.ageMs > 1000) return;           // simulated outage
   ingestBatch({
-    slot, rssi: -45 - Math.floor(Math.random()*30),
+    slot, rssi: (node0?.rssi ?? -60) - Math.floor(Math.random()*5),
     mac: null, samples,
     seq: ++_seq, recvMs: Date.now(),
   });
   // increment node packet count
   const node = state.nodes.find(n => n.slot === slot);
-  if (node) { node.packetsRx++; node.ageMs = 20; }
+  if (node) { node.packetsRx += 50; node.ageMs = 20; }
 }
 let _seq = 0;
+const demoT0 = Date.now();
 
 // API overrides for demo mode (called by main.js)
 export const demoApi = {

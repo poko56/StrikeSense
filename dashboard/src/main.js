@@ -23,6 +23,7 @@ import { initAiModel, renderAiModel } from './aimodel.js';
 import { initScorecard, renderScorecard } from './score.js';
 import { startTour } from './tour.js';
 import { initDiagLog, setDiagLogEnabled, logLocal } from './diaglog.js';
+import { initLinkScope, setLinkScopeEnabled, scopeNodes, scopeStatus, openScopePage } from './linkscope.js';
 
 const demo = isDemo();
 const api  = demo ? demoApi : realApi;
@@ -57,6 +58,7 @@ loadCalibration();
 // ───── bootstrap ─────
 initUi(api);           // hand the UI the demo stub when running with ?demo=1
 initDiagLog(api);      // dev-mode diagnostic console (rig log + browser events)
+initLinkScope();       // dev-mode signal + power scope
 initLogger();          // AI training data logger panel
 initAiModel();         // AI gesture model — upload + live inference
 initScorecard();       // performance radar
@@ -74,9 +76,13 @@ function applyDevMode(on) {
   persist.set(K.devMode, !!on);
   // The diagnostic console only polls the rig while dev mode is on.
   setDiagLogEnabled(!!on);
+  setLinkScopeEnabled(!!on);
 }
-const urlDev = new URLSearchParams(location.search).has('dev');
+const urlDev = new URLSearchParams(location.search).has('dev') || location.hash === '#dev';
 applyDevMode(urlDev || persist.get(K.devMode, false));
+// /#dev → straight into the full-size DEV page (LINK SCOPE)
+if (location.hash === '#dev') openScopePage();
+document.getElementById('btnDevPage')?.addEventListener('click', openScopePage);
 document.getElementById('devModeToggle')?.addEventListener('change', e => {
   applyDevMode(e.target.checked);
   toast(e.target.checked ? '🛠 Developer mode ON · เปิดเครื่องมือเก็บข้อมูล' : 'Developer mode OFF', 'ok');
@@ -310,6 +316,10 @@ window.addEventListener('keydown', (e) => {
     case 'f': toggleFullscreen(); break;
     case 'h': toggleHeatmap(); break;
     case 't': toggleTheme(); break;
+    case 'g':
+      if (!state.ui.devMode) applyDevMode(true);
+      openScopePage();
+      break;
     case 'd':
       applyDevMode(!state.ui.devMode);
       toast(state.ui.devMode ? '🛠 Developer mode ON' : 'Developer mode OFF', 'ok');
@@ -337,6 +347,7 @@ async function pollStatus() {
   try {
     const s = await api.status();
     state.hostStatus = s;
+    scopeStatus(s);
     if (s?.session && Date.now() - _sessionCmdAtMs > SESSION_SYNC_GRACE_MS) {
       const wasActive = state.session.active;
       state.session.active = !!s.session.active;
@@ -359,6 +370,7 @@ async function pollNodes() {
     const list = await api.nodes();
     state.nodes = Array.isArray(list) ? list : [];
     trackNodeHistory(state.nodes);
+    scopeNodes(state.nodes);
     scheduleRender();
   } catch (e) {}
 }
